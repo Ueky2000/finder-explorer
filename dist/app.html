@@ -816,7 +816,7 @@
       }
 
       function getShortBtnLabel() {
-        return state.platform === 'darwin' ? '访达' : '定位';
+        return state.platform === 'darwin' ? '访达' : '所在目录';
       }
 
       function getBaseName(targetPath) {
@@ -1030,23 +1030,12 @@
         const wrap = document.createElement('div');
         wrap.className = 'row-actions';
 
-        const btnFinder = document.createElement('button');
-        btnFinder.type = 'button';
-        btnFinder.className = 'mini-btn finder';
-        btnFinder.textContent = getShortBtnLabel();
-        btnFinder.title = `在${state.fileManagerName}中定位显示`;
-        btnFinder.addEventListener('click', (e) => {
-          e.stopPropagation();
-          revealInFinder(item.path, btnFinder.closest('.file-row'));
-        });
-        wrap.appendChild(btnFinder);
-
         if (!item.isDirectory) {
           const btnOpen = document.createElement('button');
           btnOpen.type = 'button';
           btnOpen.className = 'mini-btn';
           btnOpen.textContent = '打开';
-          btnOpen.title = '用系统默认应用打开';
+          btnOpen.title = '直接用系统默认程序打开';
           btnOpen.addEventListener('click', (e) => {
             e.stopPropagation();
             openInSystem(item.path);
@@ -1054,16 +1043,16 @@
           wrap.appendChild(btnOpen);
         }
 
-        const btnCopy = document.createElement('button');
-        btnCopy.type = 'button';
-        btnCopy.className = 'mini-btn';
-        btnCopy.textContent = '路径';
-        btnCopy.title = '复制绝对路径';
-        btnCopy.addEventListener('click', (e) => {
+        const btnFinder = document.createElement('button');
+        btnFinder.type = 'button';
+        btnFinder.className = 'mini-btn finder';
+        btnFinder.textContent = getShortBtnLabel();
+        btnFinder.title = `在${state.fileManagerName}中打开并定位`;
+        btnFinder.addEventListener('click', (e) => {
           e.stopPropagation();
-          copyPath(item.path);
+          revealInFinder(item.path, btnFinder.closest('.file-row'));
         });
-        wrap.appendChild(btnCopy);
+        wrap.appendChild(btnFinder);
 
         return wrap;
       }
