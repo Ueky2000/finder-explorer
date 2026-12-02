@@ -413,6 +413,13 @@
 
       async function copyText(text) {
         try {
+          await callServerTool('copy_to_clipboard', { text });
+          showStatus('已复制文件路径');
+          return;
+        } catch {
+          // Fall back to browser clipboard API if server tool is unavailable.
+        }
+        try {
           if (navigator.clipboard && navigator.clipboard.writeText) {
             await navigator.clipboard.writeText(text);
           } else {
@@ -422,8 +429,9 @@
             ta.style.opacity = '0';
             document.body.appendChild(ta);
             ta.select();
-            document.execCommand('copy');
+            const ok = document.execCommand('copy');
             document.body.removeChild(ta);
+            if (!ok) throw new Error('execCommand copy failed');
           }
           showStatus('已复制文件路径');
         } catch {

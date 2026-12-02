@@ -33,10 +33,12 @@ async function revealInFileManager(targetPath) {
     return;
   }
   if (IS_WIN) {
-    // Windows explorer.exe often exits with code 1 even when /select succeeds,
-    // so launch it detached instead of failing on non-zero exit status.
-    const winPath = path.win32.normalize(targetPath);
-    await spawnDetached('explorer.exe', ['/select,', winPath]);
+    // Windows explorer.exe expects /select,"<path>" verbatim (no space after comma)
+    // and often exits with code 1 even on success, so launch detached with verbatim args.
+    const winPath = path.win32.normalize(targetPath).replace(/"/g, '');
+    await spawnDetached('explorer.exe', [`/select,"${winPath}"`], {
+      windowsVerbatimArguments: true,
+    });
     return;
   }
   const dirToOpen = isDirectoryPath(targetPath) ? targetPath : path.dirname(targetPath);
@@ -50,8 +52,8 @@ async function openWithSystemDefault(targetPath) {
   }
   if (IS_WIN) {
     const winPath = path.win32.normalize(targetPath);
-    // Use PowerShell Start-Process -LiteralPath with env var to safely handle
-    // spaces, CJK characters, quotes, and shell metacharacters like '&'.
+    // Start-Process -FilePath works on both Windows PowerShell 5.1 and PowerShell 7+,
+    // and passing via env var safely handles spaces, CJK characters, quotes, and '&'.
     await execFileAsync(
       'powershell.exe',
       [
@@ -60,7 +62,7 @@ async function openWithSystemDefault(targetPath) {
         '-WindowStyle',
         'Hidden',
         '-Command',
-        'Start-Process -LiteralPath $env:FINDER_TARGET_PATH',
+        'Start-Process -FilePath $env:FINDER_TARGET_PATH',
       ],
       {
         env: { ...process.env, FINDER_TARGET_PATH: winPath },
@@ -70,6 +72,60 @@ async function openWithSystemDefault(targetPath) {
     return;
   }
   await spawnDetached('xdg-open', [targetPath]);
+}
+
+function writeStdinToCommand(command, args, text) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ['pipe', 'ignore', 'pipe'] });
+    let errText = '';
+    child.stderr.on('data', (chunk) => {
+      errText += chunk.toString();
+    });
+    child.once('error', reject);
+    child.once('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(errText.trim() || `${command} exited with code ${code}`));
+    });
+    child.stdin.end(text, 'utf8');
+  });
+}
+
+async function copyTextToClipboard(text) {
+  if (IS_WIN) {
+    await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-Command',
+        'Set-Clipboard -Value $env:FINDER_CLIP_TEXT',
+      ],
+      {
+        env: { ...process.env, FINDER_CLIP_TEXT: text },
+        windowsHide: true,
+      },
+    );
+    return;
+  }
+  if (IS_MAC) {
+    await writeStdinToCommand('pbcopy', [], text);
+    return;
+  }
+  for (const [cmd, args] of [
+    ['wl-copy', []],
+    ['xclip', ['-selection', 'clipboard']],
+    ['xsel', ['--clipboard', '--input']],
+  ]) {
+    try {
+      await writeStdinToCommand(cmd, args, text);
+      return;
+    } catch {
+      // Try next Linux clipboard utility.
+    }
+  }
+  throw new Error('未找到可用的剪贴板工具（wl-copy / xclip / xsel）');
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -690,6 +746,23 @@ const TOOLS = [
     },
   },
   {
+    name: 'copy_to_clipboard',
+    title: '复制到系统剪贴板',
+    description: '将文件路径复制到系统剪贴板，解决隔离 iframe 无法访问浏览器剪贴板的问题。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string' },
+      },
+      required: ['text'],
+    },
+    _meta: {
+      ui: {
+        visibility: ['app'],
+      },
+    },
+  },
+  {
     name: 'update_browser_prefs',
     title: '保存面板偏好',
     description: '保存收藏路径、隐藏文件显示开关与双击文件夹行为。',
@@ -839,6 +912,21 @@ async function handleToolCall(name, args = {}) {
     return {
       content: [{ type: 'text', text: `已用系统默认方式打开：${targetPath}` }],
       structuredContent: { ok: true, path: targetPath, action: 'open', platform: process.platform },
+    };
+  }
+
+  if (name === 'copy_to_clipboard') {
+    const text = typeof args.text === 'string' ? args.text : '';
+    if (!text) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: '复制内容不能为空' }],
+      };
+    }
+    await copyTextToClipboard(text);
+    return {
+      content: [{ type: 'text', text: '已复制到系统剪贴板' }],
+      structuredContent: { ok: true, action: 'copy', platform: process.platform },
     };
   }
 

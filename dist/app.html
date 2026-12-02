@@ -919,6 +919,13 @@
 
       async function copyPath(targetPath) {
         try {
+          await callServerTool('copy_to_clipboard', { text: targetPath });
+          showToast('已复制文件路径');
+          return;
+        } catch {
+          // Fall back to browser clipboard API if server tool is unavailable.
+        }
+        try {
           if (navigator.clipboard && navigator.clipboard.writeText) {
             await navigator.clipboard.writeText(targetPath);
           } else {
@@ -928,8 +935,9 @@
             ta.style.opacity = '0';
             document.body.appendChild(ta);
             ta.select();
-            document.execCommand('copy');
+            const ok = document.execCommand('copy');
             document.body.removeChild(ta);
+            if (!ok) throw new Error('execCommand copy failed');
           }
           showToast('已复制文件路径');
         } catch {
