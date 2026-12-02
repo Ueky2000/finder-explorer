@@ -637,7 +637,6 @@ const TOOLS = [
       'com.google.antigravity/ui': {
         entrypoints: [
           { type: 'aux_pane', title: 'Finder 浏览器' },
-          { type: 'global', title: 'Finder 浏览器' },
         ],
       },
     },
