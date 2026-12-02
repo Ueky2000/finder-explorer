@@ -3,11 +3,74 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import readline from 'node:readline';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 const execFileAsync = promisify(execFile);
+const IS_WIN = process.platform === 'win32';
+const IS_MAC = process.platform === 'darwin';
+const FILE_MANAGER_NAME = IS_WIN ? '资源管理器' : IS_MAC ? '访达' : '文件管理器';
+
+function spawnDetached(command, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      detached: true,
+      stdio: 'ignore',
+      ...options,
+    });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+async function revealInFileManager(targetPath) {
+  if (IS_MAC) {
+    await execFileAsync('open', ['-R', targetPath]);
+    return;
+  }
+  if (IS_WIN) {
+    // Windows explorer.exe often exits with code 1 even when /select succeeds,
+    // so launch it detached instead of failing on non-zero exit status.
+    const winPath = path.win32.normalize(targetPath);
+    await spawnDetached('explorer.exe', ['/select,', winPath]);
+    return;
+  }
+  const dirToOpen = isDirectoryPath(targetPath) ? targetPath : path.dirname(targetPath);
+  await spawnDetached('xdg-open', [dirToOpen]);
+}
+
+async function openWithSystemDefault(targetPath) {
+  if (IS_MAC) {
+    await execFileAsync('open', [targetPath]);
+    return;
+  }
+  if (IS_WIN) {
+    const winPath = path.win32.normalize(targetPath);
+    // Use PowerShell Start-Process -LiteralPath with env var to safely handle
+    // spaces, CJK characters, quotes, and shell metacharacters like '&'.
+    await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-Command',
+        'Start-Process -LiteralPath $env:FINDER_TARGET_PATH',
+      ],
+      {
+        env: { ...process.env, FINDER_TARGET_PATH: winPath },
+        windowsHide: true,
+      },
+    );
+    return;
+  }
+  await spawnDetached('xdg-open', [targetPath]);
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -75,15 +138,27 @@ function expandPath(inputPath) {
   let trimmed = inputPath.trim();
   if (trimmed.startsWith('file://')) {
     try {
-      trimmed = decodeURIComponent(new URL(trimmed).pathname);
+      trimmed = fileURLToPath(trimmed);
     } catch {
-      trimmed = trimmed.slice('file://'.length);
+      try {
+        trimmed = decodeURIComponent(new URL(trimmed).pathname);
+      } catch {
+        trimmed = trimmed.slice('file://'.length);
+      }
     }
   }
   const home = os.homedir();
   if (trimmed === '~') return home;
-  if (trimmed.startsWith('~/')) return path.join(home, trimmed.slice(2));
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return path.join(home, trimmed.slice(2));
+  }
   return path.resolve(trimmed);
+}
+
+function isRootPath(targetPath) {
+  if (!targetPath) return true;
+  const resolved = path.resolve(targetPath);
+  return path.dirname(resolved) === resolved;
 }
 
 function getAppDataDir() {
@@ -127,7 +202,7 @@ function getQuickRoots() {
   const cwd = process.cwd();
   const isUsefulCwd =
     cwd &&
-    cwd !== '/' &&
+    !isRootPath(cwd) &&
     cwd !== PLUGIN_ROOT &&
     cwd !== home;
 
@@ -192,7 +267,7 @@ function resolveDefaultPath(requestedPath) {
     return appState.lastPath;
   }
   const cwd = process.cwd();
-  if (cwd && cwd !== '/' && cwd !== PLUGIN_ROOT) {
+  if (cwd && !isRootPath(cwd) && cwd !== PLUGIN_ROOT) {
     return cwd;
   }
   const brain = getBrainDir();
@@ -205,7 +280,7 @@ function buildBreadcrumbs(dirPath) {
   let current = path.resolve(dirPath);
   while (true) {
     const parent = path.dirname(current);
-    const name = current === '/' ? '/' : path.basename(current);
+    const name = path.basename(current) || current;
     parts.unshift({ name, path: current });
     if (parent === current) break;
     current = parent;
@@ -484,7 +559,7 @@ const TOOLS = [
     name: 'open_finder_browser',
     title: 'Finder 浏览器',
     description:
-      '打开 Finder 文件浏览器面板（侧边栏或全局视图），浏览当前工作区与反重力产出目录，双击任意文件即可弹出 macOS 访达并高亮定位该文件。',
+      `打开文件浏览器面板（侧边栏或全局视图），浏览当前工作区与反重力产出目录，双击任意文件即可在系统${FILE_MANAGER_NAME}（Windows 资源管理器 / macOS 访达）中弹出并高亮定位该文件。`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -515,7 +590,7 @@ const TOOLS = [
     name: 'show_files_inline',
     title: '消息内嵌文件卡片',
     description:
-      '直接在对话消息列表内渲染可交互的文件列表卡片，用户在聊天中双击任意文件即可弹出 macOS 访达（open -R）并高亮选中该文件。',
+      `直接在对话消息列表内渲染可交互的文件列表卡片，用户在聊天中双击任意文件即可弹出系统${FILE_MANAGER_NAME}并高亮选中该文件。`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -579,14 +654,14 @@ const TOOLS = [
   },
   {
     name: 'reveal_in_finder',
-    title: '在访达中定位显示',
-    description: '调用 macOS `open -R` 打开访达（Finder）并高亮选中指定文件或目录。',
+    title: `在${FILE_MANAGER_NAME}中定位显示`,
+    description: '在系统文件管理器（Windows explorer /select / macOS open -R / Linux xdg-open）中打开并高亮选中指定文件或目录。',
     inputSchema: {
       type: 'object',
       properties: {
         path: {
           type: 'string',
-          description: '要在访达中定位显示的文件或目录绝对路径',
+          description: `要在${FILE_MANAGER_NAME}中定位显示的文件或目录绝对路径`,
         },
       },
       required: ['path'],
@@ -600,7 +675,7 @@ const TOOLS = [
   {
     name: 'open_in_system',
     title: '用系统默认程序打开',
-    description: '调用 macOS `open` 用默认应用程序打开文件或直接打开目录窗口。',
+    description: '使用系统默认应用程序打开文件或直接打开目录窗口（跨平台支持 Windows / macOS / Linux）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -642,10 +717,14 @@ async function handleToolCall(name, args = {}) {
       content: [
         {
           type: 'text',
-          text: `已在消息中展示 ${inlineData.items.length} 个文件（${inlineData.title}），双击任意文件即可在访达中定位显示。`,
+          text: `已在消息中展示 ${inlineData.items.length} 个文件（${inlineData.title}），双击任意文件即可在${FILE_MANAGER_NAME}中定位显示。`,
         },
       ],
-      structuredContent: inlineData,
+      structuredContent: {
+        ...inlineData,
+        platform: process.platform,
+        fileManagerName: FILE_MANAGER_NAME,
+      },
     };
   }
 
@@ -668,11 +747,13 @@ async function handleToolCall(name, args = {}) {
       content: [
         {
           type: 'text',
-          text: `已打开 Finder 浏览器，当前目录：${listing.currentPath}（共 ${listing.totalCount} 项）。在面板中双击任意文件即可在访达中弹出并定位。`,
+          text: `已打开 Finder 浏览器，当前目录：${listing.currentPath}（共 ${listing.totalCount} 项）。在面板中双击任意文件即可在${FILE_MANAGER_NAME}中弹出并定位。`,
         },
       ],
       structuredContent: {
         mode,
+        platform: process.platform,
+        fileManagerName: FILE_MANAGER_NAME,
         listing,
         artifacts,
         roots,
@@ -702,6 +783,8 @@ async function handleToolCall(name, args = {}) {
     return {
       content: [{ type: 'text', text: `${listing.currentPath} (${listing.totalCount})` }],
       structuredContent: {
+        platform: process.platform,
+        fileManagerName: FILE_MANAGER_NAME,
         listing,
         roots: getQuickRoots(),
         prefs: {
@@ -721,6 +804,8 @@ async function handleToolCall(name, args = {}) {
     return {
       content: [{ type: 'text', text: `共找到 ${artifacts.items.length} 个最近产出文件。` }],
       structuredContent: {
+        platform: process.platform,
+        fileManagerName: FILE_MANAGER_NAME,
         artifacts,
         roots: getQuickRoots(),
       },
@@ -735,16 +820,10 @@ async function handleToolCall(name, args = {}) {
         content: [{ type: 'text', text: `文件或目录不存在：${args.path || '(空路径)'}` }],
       };
     }
-    if (process.platform !== 'darwin') {
-      return {
-        isError: true,
-        content: [{ type: 'text', text: `当前系统 (${process.platform}) 不是 macOS，无法调用访达 open -R。` }],
-      };
-    }
-    await execFileAsync('open', ['-R', targetPath]);
+    await revealInFileManager(targetPath);
     return {
-      content: [{ type: 'text', text: `已在访达中定位显示：${targetPath}` }],
-      structuredContent: { ok: true, path: targetPath, action: 'reveal' },
+      content: [{ type: 'text', text: `已在${FILE_MANAGER_NAME}中定位显示：${targetPath}` }],
+      structuredContent: { ok: true, path: targetPath, action: 'reveal', platform: process.platform },
     };
   }
 
@@ -756,10 +835,10 @@ async function handleToolCall(name, args = {}) {
         content: [{ type: 'text', text: `文件或目录不存在：${args.path || '(空路径)'}` }],
       };
     }
-    await execFileAsync('open', [targetPath]);
+    await openWithSystemDefault(targetPath);
     return {
       content: [{ type: 'text', text: `已用系统默认方式打开：${targetPath}` }],
-      structuredContent: { ok: true, path: targetPath, action: 'open' },
+      structuredContent: { ok: true, path: targetPath, action: 'open', platform: process.platform },
     };
   }
 
@@ -855,13 +934,13 @@ async function handleMessage(msg) {
           {
             uri: APP_URI,
             name: 'Finder 浏览器界面',
-            description: 'Antigravity 侧边栏文件浏览器，双击文件调用 macOS 访达定位显示',
+            description: `Antigravity 侧边栏文件浏览器，双击文件调用系统${FILE_MANAGER_NAME}定位显示`,
             mimeType: APP_MIME_TYPE,
           },
           {
             uri: INLINE_URI,
             name: '消息内嵌文件卡片',
-            description: '在对话消息流中直接展示文件列表，双击任意文件弹出 macOS 访达定位显示',
+            description: `在对话消息流中直接展示文件列表，双击任意文件弹出系统${FILE_MANAGER_NAME}定位显示`,
             mimeType: APP_MIME_TYPE,
           },
         ],

@@ -261,10 +261,10 @@
     <div class="header">
       <div class="title-wrap">
         <span class="title" id="title">产出文件列表</span>
-        <span class="hint-badge">双击弹出访达</span>
+        <span class="hint-badge" id="hint-badge">双击定位文件</span>
       </div>
       <div class="header-actions">
-        <button class="hdr-btn" id="btn-open-dir" type="button" style="display:none;">在访达打开目录</button>
+        <button class="hdr-btn" id="btn-open-dir" type="button" style="display:none;">打开所在目录</button>
       </div>
     </div>
     <div class="list" id="list">
@@ -275,13 +275,25 @@
 
   <script>
     (function () {
+      const defaultIsMac = /Mac|Macintosh/i.test(navigator.userAgent || '');
+      const defaultIsWin = /Win|Windows/i.test(navigator.userAgent || '');
       const state = {
         title: '产出文件列表',
         sourceDir: null,
         items: [],
         selectedPath: null,
         receivedInitial: false,
+        platform: defaultIsWin ? 'win32' : defaultIsMac ? 'darwin' : 'linux',
+        fileManagerName: defaultIsWin ? '资源管理器' : defaultIsMac ? '访达' : '文件管理器',
       };
+
+      function getShortBtnLabel() {
+        return state.platform === 'darwin' ? '访达' : '定位';
+      }
+
+      function getBaseName(targetPath) {
+        return String(targetPath || '').split(/[\\/]/).filter(Boolean).pop() || targetPath;
+      }
 
       let rpcId = 1;
       const pending = new Map();
@@ -337,6 +349,7 @@
       }
 
       const elTitle = document.getElementById('title');
+      const elHintBadge = document.getElementById('hint-badge');
       const elBtnDir = document.getElementById('btn-open-dir');
       const elList = document.getElementById('list');
       const elStatus = document.getElementById('status-bar');
@@ -376,22 +389,22 @@
       async function reveal(targetPath, rowEl) {
         try {
           await callServerTool('reveal_in_finder', { path: targetPath });
-          const name = targetPath.split('/').filter(Boolean).pop() || targetPath;
-          showStatus(`已在访达中定位：${name}`);
+          const name = getBaseName(targetPath);
+          showStatus(`已在${state.fileManagerName}中定位：${name}`);
           if (rowEl) {
             rowEl.classList.remove('flash');
             void rowEl.offsetWidth;
             rowEl.classList.add('flash');
           }
         } catch (err) {
-          showStatus(`无法打开访达：${err.message}`, true);
+          showStatus(`无法打开${state.fileManagerName}：${err.message}`, true);
         }
       }
 
       async function openDefault(targetPath) {
         try {
           await callServerTool('open_in_system', { path: targetPath });
-          const name = targetPath.split('/').filter(Boolean).pop() || targetPath;
+          const name = getBaseName(targetPath);
           showStatus(`已用默认程序打开：${name}`);
         } catch (err) {
           showStatus(`打开失败：${err.message}`, true);
@@ -432,6 +445,8 @@
 
       function render() {
         elTitle.textContent = state.title || '产出文件列表';
+        elHintBadge.textContent = `双击弹出${state.fileManagerName}`;
+        elBtnDir.textContent = `在${state.fileManagerName}打开目录`;
         elBtnDir.style.display = state.sourceDir ? 'inline-block' : 'none';
         elList.innerHTML = '';
 
@@ -448,7 +463,7 @@
         for (const item of state.items) {
           const row = document.createElement('div');
           row.className = 'row' + (state.selectedPath === item.path ? ' selected' : '');
-          row.title = `${item.path}\n双击在访达中定位显示`;
+          row.title = `${item.path}\n双击在${state.fileManagerName}中定位显示`;
 
           const icon = document.createElement('div');
           icon.className = 'icon';
@@ -492,8 +507,8 @@
           const btnFinder = document.createElement('button');
           btnFinder.type = 'button';
           btnFinder.className = 'mini-btn finder';
-          btnFinder.textContent = '访达';
-          btnFinder.title = '在访达中定位显示 (open -R)';
+          btnFinder.textContent = getShortBtnLabel();
+          btnFinder.title = `在${state.fileManagerName}中定位显示`;
           btnFinder.addEventListener('click', (e) => {
             e.stopPropagation();
             reveal(item.path, row);
@@ -579,6 +594,8 @@
           state.receivedInitial = true;
           const sc = msg.params && msg.params.structuredContent;
           if (sc && typeof sc === 'object') {
+            if (sc.platform) state.platform = sc.platform;
+            if (sc.fileManagerName) state.fileManagerName = sc.fileManagerName;
             state.title = sc.title || '产出文件列表';
             state.sourceDir = sc.sourceDir || null;
             state.items = Array.isArray(sc.items) ? sc.items : [];
@@ -607,6 +624,8 @@
                 .then((res) => {
                   const sc = res && res.structuredContent;
                   if (sc) {
+                    if (sc.platform) state.platform = sc.platform;
+                    if (sc.fileManagerName) state.fileManagerName = sc.fileManagerName;
                     state.title = sc.title || '产出文件列表';
                     state.sourceDir = sc.sourceDir || null;
                     state.items = Array.isArray(sc.items) ? sc.items : [];
