@@ -2,7 +2,7 @@
   "name": "finder-explorer",
   "displayName": "Finder 浏览器",
   "description": "跨平台 Antigravity 文件浏览器插件（支持 Windows 资源管理器与 macOS 访达）：支持在消息流中内嵌可双击的文件卡片，以及在侧边栏浏览工作区与反重力产出目录，双击任意文件即可在系统文件管理器中弹出并高亮定位该文件。",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "repository": "https://github.com/Ueky2000/finder-explorer",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
