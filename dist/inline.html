@@ -261,7 +261,6 @@
     <div class="header">
       <div class="title-wrap">
         <span class="title" id="title">产出文件列表</span>
-        <span class="hint-badge" id="hint-badge">双击定位文件</span>
       </div>
       <div class="header-actions">
         <button class="hdr-btn" id="btn-open-dir" type="button" style="display:none;">打开所在目录</button>
@@ -349,7 +348,6 @@
       }
 
       const elTitle = document.getElementById('title');
-      const elHintBadge = document.getElementById('hint-badge');
       const elBtnDir = document.getElementById('btn-open-dir');
       const elList = document.getElementById('list');
       const elStatus = document.getElementById('status-bar');
@@ -389,8 +387,6 @@
       async function reveal(targetPath, rowEl) {
         try {
           await callServerTool('reveal_in_finder', { path: targetPath });
-          const name = getBaseName(targetPath);
-          showStatus(`已在${state.fileManagerName}中定位：${name}`);
           if (rowEl) {
             rowEl.classList.remove('flash');
             void rowEl.offsetWidth;
@@ -404,8 +400,6 @@
       async function openDefault(targetPath) {
         try {
           await callServerTool('open_in_system', { path: targetPath });
-          const name = getBaseName(targetPath);
-          showStatus(`已用默认程序打开：${name}`);
         } catch (err) {
           showStatus(`打开失败：${err.message}`, true);
         }
@@ -453,7 +447,6 @@
 
       function render() {
         elTitle.textContent = state.title || '产出文件列表';
-        elHintBadge.textContent = `双击弹出${state.fileManagerName}`;
         elBtnDir.textContent = `在${state.fileManagerName}打开目录`;
         elBtnDir.style.display = state.sourceDir ? 'inline-block' : 'none';
         elList.innerHTML = '';
